@@ -175,7 +175,7 @@ export function createIngest(deps: IngestDeps) {
           day: share.dayNumber,
           lang: share.lang,
           score: share.capped ? 'capped' : share.score,
-          live: message.live,
+          delivery: message.delivery,
         },
         'share',
       );
@@ -195,7 +195,7 @@ export function createIngest(deps: IngestDeps) {
             sender: message.sender,
             score: share.score,
           });
-          if (lead === 'took_lead' && message.live) {
+          if (lead === 'took_lead' && message.delivery === 'live') {
             const name = displayName(group, message.sender, message.senderName);
             announcements.push({
               id: commandIds.leader(group.id, share.dayNumber, message.sender, share.score),
@@ -231,7 +231,7 @@ export function createIngest(deps: IngestDeps) {
             return null;
           })
         : null;
-    if (group.acknowledge !== 'none' && message.live && best) {
+    if (group.acknowledge !== 'none' && message.delivery === 'live' && best) {
       // A LINE WHEN ASKED FOR ONE, THE EMOJI WHEN THERE IS NONE. The share is already
       // durable; what is being chosen here is only how it is acknowledged, and an
       // unavailable model may cost the words but never the acknowledgement itself.

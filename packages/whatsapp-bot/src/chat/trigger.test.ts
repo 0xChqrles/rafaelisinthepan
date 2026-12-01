@@ -29,7 +29,7 @@ function message(over: Partial<InboundMessage>): InboundMessage {
     timestamp: 1,
     fromMe: false,
     mentions: [],
-    live: true,
+    delivery: 'live',
     ...over,
   };
 }

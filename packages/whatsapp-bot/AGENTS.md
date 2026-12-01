@@ -83,7 +83,8 @@ message) and its own nightly DIARY of the group as notes, never as rules. It liv
                                 single-session lease + the keeper that stops a holder whose renewals
                                 stop landing, the socket wrapper (reconnect/stop policy), the
                                 redacting logger the library is handed, metrics, linkPreview.ts
-                                (the preview card a command names, built before the send)
+                                (the preview card a command names, built before the send),
+                                offlineCatchUp.ts (drains WhatsApp's offline queue to its end)
     src/main.ts                 the Fargate task entry
     src/podiumJob.ts            the Lambda entry (EventBridge Scheduler → podium / reminder command on the
                                 queue, and the diary rewrite at the day flip)
@@ -408,16 +409,29 @@ message) and its own nightly DIARY of the group as notes, never as rules. It liv
   same two things — a received message hidden for the visibility window, and pending
   messages delivered beside one still in flight — so a deferred command cannot make a dry
   run look hung.
-- **LIVE MEANS RECENT, not "arrived over an open socket"** (2026-09-04). Baileys marks a
-  `messages.upsert` `notify` for a message that just arrived and `append` for one WhatsApp
-  queued while the bot was disconnected — and the task restarts on every deploy, so every
-  question asked during that minute came back as `append`, was recorded, and was never
-  answered (a share logged `live: false` two seconds after `wa.open`). `whatsapp/inbound.ts`
-  `isLive`: `notify` is live, `append` is live while the message is under `OFFLINE_LIVE_S`
-  (10 min) old. An answer to a question asked a minute ago is an answer; an emoji on last
-  night's share is a bot waking up confused. History sync stays a different event, never live.
+- **A MESSAGE ARRIVES LIVE, LATE, OR AS A REPLAY** (`InboundMessage.delivery`,
+  `whatsapp/inbound.ts` `deliveryOf`). Baileys marks a `messages.upsert` `notify` for a
+  message that just arrived and `append` for one WhatsApp queued while the bot was
+  disconnected; the task restarts on every deploy, so a question asked during that minute
+  comes back as `append`. **LIVE** = `notify`, or `append` under `OFFLINE_LIVE_S` (10 min)
+  old: an answer to a question asked a minute ago is an answer. **LATE** = `append` older
+  than that — the bot was away (user-decided 2026-12-01): the message is REMEMBERED in the
+  day log like a live one, its share recorded, and it is ANSWERED ONLY WHEN ADDRESSED (a
+  mention, a reply to the bot, its name); never a reaction, an acknowledgement or an
+  ambient offer — an emoji on last night's share is a bot waking up confused. **REPLAY** =
+  history sync: shares recorded, nothing else.
+- **THE OFFLINE QUEUE IS DRAINED TO ITS END** (`whatsapp/offlineCatchUp.ts`). WhatsApp
+  sends it in batches of 100, each only when asked, and holds everything after it, live
+  messages included; Baileys asks once. The socket asks again after every 100 offline
+  stanzas and every 10 s until the `offline` node ends the catch-up; without it, a backlog
+  over 100 leaves the bot connected and deaf. It goes when a Baileys release carries
+  WhiskeySockets/Baileys#2926.
+- **THE CLIENT VERSION IS WHATSAPP WEB'S LIVE ONE, asked on every socket**
+  (`fetchLatestWaWebVersion`). WhatsApp refuses a retired version with 405 on every
+  connect, and the task outlives its rollouts; `fetchLatestBaileysVersion` is a constant on
+  Baileys' GitHub that lags them — never go back to it.
 - **WHEN THE BOT SPEAKS (#277, user-decided 2026-09-09; it replaces the follow-up window
-  of 2026-09-04).** EVERY live message of a group with chat enabled reaches the model once,
+  of 2026-09-04).** EVERY live message of a group with chat enabled (and every LATE one addressed to the bot) reaches the model once,
   with the whole day in front of it, and the outcome is one of THREE: a text reply,
   a REACTION, or nothing (`chat/agent.ts` `AgentOutcome`). What the code decides, and what
   the model does:

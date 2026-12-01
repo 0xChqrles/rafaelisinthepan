@@ -11,7 +11,7 @@ import {
   normalizeMessageContent,
   type WAMessage,
 } from 'baileys';
-import type { InboundMessage, Mention } from '../domain/message';
+import type { Delivery, InboundMessage, Mention } from '../domain/message';
 
 // A JID → the player key it stands for: identity on a phone-number JID, and a LID mapped to
 // its phone number when the transport knows one (client.ts reads the mapping Baileys keeps
@@ -61,24 +61,24 @@ export function messageSeconds(ts: WAMessage['messageTimestamp']): number {
   return Number(ts.toString());
 }
 
-// WHAT COUNTS AS LIVE. Baileys marks a `messages.upsert` `notify` for a message that has
+// HOW A MESSAGE ARRIVED. Baileys marks a `messages.upsert` `notify` for a message that has
 // just arrived and `append` for one delivered from WhatsApp's OFFLINE queue on reconnect
 // (and for the socket's own sends). The task restarts on every deploy, and a mention sent
-// during that minute came back as `append` — recorded, never answered, its share never
-// acknowledged (observed 2026-09-04: a share logged `live: false` two seconds after
-// `wa.open`). So an offline delivery is live too when the message is RECENT: an answer to a
-// question asked a minute ago is an answer, one to a question asked last night is noise,
-// and an emoji on last night's share is a bot waking up confused. History sync
-// (`messaging-history.set`) is a different event and is never live.
+// during that minute comes back as `append`; so an offline delivery is LIVE while the
+// message is RECENT (`OFFLINE_LIVE_S`): an answer to a question asked a minute ago is an
+// answer. Older, it is LATE — the bot was away: it is remembered, so the day is whole, and
+// answered only when it was addressed to the bot; an emoji on last night's share is a bot
+// waking up confused, and so is chiming in on talk from hours ago. History sync
+// (`messaging-history.set`) is a different event, a REPLAY, and is never live.
 export const OFFLINE_LIVE_S = 10 * 60;
 
-export function isLive(type: 'notify' | 'append', timestampS: number, nowS: number): boolean {
-  return type === 'notify' || nowS - timestampS <= OFFLINE_LIVE_S;
+export function deliveryOf(type: 'notify' | 'append', timestampS: number, nowS: number): 'live' | 'late' {
+  return type === 'notify' || nowS - timestampS <= OFFLINE_LIVE_S ? 'live' : 'late';
 }
 
 export async function toInbound(
   message: WAMessage,
-  live: boolean,
+  delivery: Delivery,
   resolve: PlayerKeyResolver,
 ): Promise<InboundMessage | null> {
   const key = message.key;
@@ -120,6 +120,6 @@ export async function toInbound(
     mentions,
     ...(quoted ? { quoted } : {}),
     ...(info?.isForwarded ? { forwarded: true as const } : {}),
-    live,
+    delivery,
   };
 }

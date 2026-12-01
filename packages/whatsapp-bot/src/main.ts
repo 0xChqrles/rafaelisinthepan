@@ -343,7 +343,9 @@ async function main(): Promise<void> {
       return;
     }
     const at = message.timestamp * 1000;
-    const chatting = group.chat.enabled && message.live;
+    // A LATE message (the bot was away, `deliveryOf`) is the conversation as much as a live
+    // one: remembered, so the day is whole; it is answered only when addressed, below.
+    const chatting = group.chat.enabled && message.delivery !== 'replay';
     // Noted for every message, the bot's own echoes included: any of them may be quoted later.
     if (chatting) {
       void messageTimes.put(group.id, message.id, at).catch((error) => {
@@ -370,6 +372,8 @@ async function main(): Promise<void> {
     // remembered — `kept` exists only where the chat is on, which is the privacy line.
     const ingested = await ingest(message, kept ?? undefined);
     if (!identity || message.fromMe || !answer) return;
+    // Late and not addressed: no reaction, no ambient offer. Nobody is waiting for it.
+    if (message.delivery === 'late' && !addressedTo(message, identity)) return;
     const bot = identity;
     const ask = answer;
 

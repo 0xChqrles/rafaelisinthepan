@@ -56,7 +56,7 @@ function message(over: Partial<InboundMessage> = {}): InboundMessage {
     timestamp: 1_000,
     fromMe: false,
     mentions: [],
-    live: true,
+    delivery: 'live',
     ...over,
   };
 }
@@ -203,7 +203,7 @@ describe('share ingestion (#236)', () => {
   it('says nothing for a REPLAY, exactly as it reacts to none', async () => {
     const comment = vi.fn(async () => 'x');
     const { ingest, sent } = harness(registry({ acknowledge: 'say' }), { comment });
-    expect(await ingest(message({ live: false }))).toBe('recorded');
+    expect(await ingest(message({ delivery: 'replay' }))).toBe('recorded');
     expect(sent).toEqual([]);
     expect(comment).not.toHaveBeenCalled();
   });
@@ -285,8 +285,16 @@ describe('share ingestion (#236)', () => {
 
   it('a replayed share is recorded but never reacted to', async () => {
     const { ingest, sent } = harness();
-    expect(await ingest(message({ live: false }))).toBe('recorded');
+    expect(await ingest(message({ delivery: 'replay' }))).toBe('recorded');
     expect(sent).toEqual([]);
+  });
+
+  it('a LATE share (the bot was away) is recorded, never reacted to nor commented', async () => {
+    const comment = vi.fn(async () => 'x');
+    const { ingest, sent } = harness(registry({ acknowledge: 'say' }), { comment });
+    expect(await ingest(message({ delivery: 'late' }))).toBe('recorded');
+    expect(sent).toEqual([]);
+    expect(comment).not.toHaveBeenCalled();
   });
 
   it('reacts ONCE per message, for the best result that message carried', async () => {
@@ -300,7 +308,7 @@ describe('share ingestion (#236)', () => {
   it('a REPLAY moves the leader row, so a later live share cannot claim a lead it lacks', async () => {
     const { ingest, sent } = harness(registry({ leaderAnnouncements: true, acknowledge: 'none' }));
     // Replayed history: recorded, and deliberately not announced…
-    expect(await ingest(message({ id: 'M1', text: `${ORIGIN}/s/${token(3)}`, live: false }))).toBe(
+    expect(await ingest(message({ id: 'M1', text: `${ORIGIN}/s/${token(3)}`, delivery: 'replay' }))).toBe(
       'recorded',
     );
     expect(sent).toEqual([]);

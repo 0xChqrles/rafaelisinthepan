@@ -38,7 +38,7 @@ function message(text: string, over: Partial<InboundMessage> = {}): InboundMessa
     fromMe: false,
     participant: '33612345678@s.whatsapp.net',
     mentions: [m(bot)],
-    live: true,
+    delivery: 'live',
     ...over,
   };
 }

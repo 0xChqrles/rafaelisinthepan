@@ -22,13 +22,14 @@ import {
   type WAMessage,
   type WASocket,
 } from 'baileys';
-import type { InboundMessage } from '../domain/message';
+import type { Delivery, InboundMessage } from '../domain/message';
 import type { Log } from '../log';
 import type { OutboundCommand } from '../outbound/commands';
 import { hasPairedDevice, type DurableAuth } from './authStore';
 import { baileysLogger } from './baileysLog';
-import { isLive, messageSeconds, toInbound } from './inbound';
+import { deliveryOf, messageSeconds, toInbound } from './inbound';
 import { buildLinkPreview } from './linkPreview';
+import { keepDrainingOffline } from './offlineCatchUp';
 
 export type StopReason = 'logged_out' | 'replaced';
 
@@ -114,10 +115,10 @@ export async function connectWhatsApp(options: WhatsAppClientOptions): Promise<W
 
   // Sequential per batch, so the messages of one delivery reach the handler in the order
   // WhatsApp sent them; the handlers themselves still run concurrently.
-  async function deliver(messages: WAMessage[], live: (raw: WAMessage) => boolean, event: string): Promise<void> {
+  async function deliver(messages: WAMessage[], delivery: (raw: WAMessage) => Delivery, event: string): Promise<void> {
     for (const raw of messages) {
       try {
-        const message = await toInbound(raw, live(raw), playerKey);
+        const message = await toInbound(raw, delivery(raw), playerKey);
         if (!message) continue;
         options.onMessage(message).catch((error) =>
           log.error({ event, messageId: message.id, error: (error as Error).message }, 'message handling failed'),
@@ -175,6 +176,9 @@ export async function connectWhatsApp(options: WhatsAppClientOptions): Promise<W
       getMessage: async (key) => sentMessages.get(key.id ?? '') ?? undefined,
     });
     sock = socket;
+    const stopDraining = keepDrainingOffline(socket, (error) =>
+      log.warn({ event: 'wa.offline_ask_failed', error: error.message }, 'offline batch not requested'),
+    );
 
     socket.ev.on('creds.update', () => {
       auth.saveCreds().catch((error) =>
@@ -201,6 +205,7 @@ export async function connectWhatsApp(options: WhatsAppClientOptions): Promise<W
       }
       if (connection === 'close') {
         open = false;
+        stopDraining();
         const status = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
         log.warn({ event: 'wa.close', status }, 'disconnected');
         if (stopped) return;
@@ -224,16 +229,16 @@ export async function connectWhatsApp(options: WhatsAppClientOptions): Promise<W
     });
 
     // `notify` is live; `append` — WhatsApp's offline queue, delivered on reconnect — is
-    // live while the message is recent (`isLive`), so the minute a deploy costs does not
+    // live while the message is recent, late after (`deliveryOf`), so the minute a deploy costs does not
     // cost the questions asked during it.
     socket.ev.on('messages.upsert', ({ messages, type }) => {
-      void deliver(messages, (raw) => isLive(type, messageSeconds(raw.messageTimestamp), Date.now() / 1000), 'inbound.failed');
+      void deliver(messages, (raw) => deliveryOf(type, messageSeconds(raw.messageTimestamp), Date.now() / 1000), 'inbound.failed');
     });
 
     // History sync (at pairing, and whatever a resync delivers) may replay shares; they are
-    // ingested idempotently and never reacted to — `live` is false.
+    // ingested idempotently and never reacted to — a `replay`.
     socket.ev.on('messaging-history.set', ({ messages }) => {
-      void deliver(messages, () => false, 'history.failed');
+      void deliver(messages, () => 'replay', 'history.failed');
     });
   }
 

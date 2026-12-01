@@ -25,6 +25,8 @@ vi.mock('baileys', async (importOriginal) => ({
   fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 0] }),
   makeWASocket: () => ({
     ev: { on: (name: string, handler: (payload: unknown) => void) => void doubles.handlers.set(name, handler) },
+    ws: { on: () => {} },
+    sendNode: async () => {},
     sendMessage: doubles.sendMessage,
     waUploadToServer: doubles.waUploadToServer,
   }),
