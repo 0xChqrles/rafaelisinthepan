@@ -13,7 +13,7 @@
 import {
   DisconnectReason,
   Browsers,
-  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   isLidUser,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
@@ -72,7 +72,6 @@ export async function connectWhatsApp(options: WhatsAppClientOptions): Promise<W
   // NOT a bare pino instance: Baileys logs raw JIDs and whole protocol nodes on its own
   // warning paths, so what it is handed must be unable to print a payload (baileysLog.ts).
   const baileysLog = baileysLogger(log, process.env.BOT_BAILEYS_LOG_LEVEL ?? 'warn');
-  const { version } = await fetchLatestBaileysVersion();
   const groupCache = new Map<string, { at: number; meta: GroupMetadata }>();
   const sentMessages = new Map<string, WAMessage['message']>();
 
@@ -152,7 +151,14 @@ export async function connectWhatsApp(options: WhatsAppClientOptions): Promise<W
     }
   }
 
-  function start(): void {
+  // The client version is WhatsApp Web's LIVE one, asked on EVERY socket: WhatsApp refuses
+  // a version it has retired with 405 on every connect, and the task outlives its rollouts.
+  // Not `fetchLatestBaileysVersion`: that is a constant on Baileys' GitHub, which lags a
+  // rollout. A failed fetch falls back, inside Baileys, to its bundled version.
+  async function start(): Promise<void> {
+    if (stopped) return;
+    const { version, error } = await fetchLatestWaWebVersion();
+    if (error) log.warn({ event: 'wa.version_fallback', version: version.join('.') }, 'live version unavailable');
     if (stopped) return;
     const socket = makeWASocket({
       version,
@@ -191,7 +197,7 @@ export async function connectWhatsApp(options: WhatsAppClientOptions): Promise<W
       if (connection === 'open') {
         open = true;
         attempt = 0;
-        log.info({ event: 'wa.open', self: selfJids().length }, 'connected');
+        log.info({ event: 'wa.open', self: selfJids().length, version: version.join('.') }, 'connected');
       }
       if (connection === 'close') {
         open = false;
@@ -213,7 +219,7 @@ export async function connectWhatsApp(options: WhatsAppClientOptions): Promise<W
             ? 0
             : Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** Math.min(attempt, 5));
         attempt += 1;
-        setTimeout(start, delay);
+        setTimeout(() => void start(), delay);
       }
     });
 
@@ -231,7 +237,7 @@ export async function connectWhatsApp(options: WhatsAppClientOptions): Promise<W
     });
   }
 
-  start();
+  await start();
 
   return {
     isOpen: () => open && !stopped,
