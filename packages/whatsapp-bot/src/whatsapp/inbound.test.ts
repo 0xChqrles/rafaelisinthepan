@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WAMessage } from 'baileys';
 import { fromOwner } from '../chat/agent';
 import { parseGroupConfig } from '../config/groupConfig';
-import { OFFLINE_LIVE_S, canonicalSender, isLive, toInbound } from './inbound';
+import { OFFLINE_LIVE_S, canonicalSender, deliveryOf, toInbound } from './inbound';
 
 const GROUP = '120363000000000001@g.us';
 // The transport's LID → number mapping, as the socket would answer it.
@@ -31,7 +31,7 @@ describe('Baileys stops at the inbound boundary (#236)', () => {
     const inbound = await toInbound(wa({
       key: { participant: '33612345678:2@s.whatsapp.net', participantAlt: '123456789012345:7@lid' },
       message: { conversation: 'hello' },
-    }), true, resolve);
+    }), 'live', resolve);
     expect(inbound).toMatchObject({
       sender: '33612345678@s.whatsapp.net',
       participant: '33612345678@s.whatsapp.net',
@@ -57,7 +57,7 @@ describe('Baileys stops at the inbound boundary (#236)', () => {
           },
         },
       }),
-      true,
+      'live',
       resolve,
     );
     expect(inbound).toEqual({
@@ -71,7 +71,7 @@ describe('Baileys stops at the inbound boundary (#236)', () => {
       fromMe: false,
       mentions: [{ jid: '33700000000@s.whatsapp.net', player: '33700000000@s.whatsapp.net' }],
       quoted: { id: 'B1', participant: '33700000000@s.whatsapp.net', player: '33700000000@s.whatsapp.net', text: 'Podium du jour' },
-      live: true,
+      delivery: 'live',
     });
   });
 
@@ -86,7 +86,7 @@ describe('Baileys stops at the inbound boundary (#236)', () => {
           },
         },
       }),
-      true,
+      'live',
       resolve,
     );
     expect(inbound).toMatchObject({
@@ -105,7 +105,7 @@ describe('Baileys stops at the inbound boundary (#236)', () => {
           },
         },
       }),
-      true,
+      'live',
       resolve,
     );
     expect(reply?.quoted).toEqual({ id: 'B2', participant: '55555555555555@lid', player: '33700000000@s.whatsapp.net', text: '' });
@@ -119,7 +119,7 @@ describe('Baileys stops at the inbound boundary (#236)', () => {
           },
         },
       }),
-      true,
+      'live',
       resolve,
     );
     expect(overPhoto?.quoted?.text).toBe('regarde');
@@ -127,33 +127,33 @@ describe('Baileys stops at the inbound boundary (#236)', () => {
     // A forwarded copy says it is one: its words are not the sender's.
     const forwarded = await toInbound(
       wa({ message: { extendedTextMessage: { text: 'Ma sœur a des béquilles.', contextInfo: { isForwarded: true, forwardingScore: 1 } } } }),
-      true,
+      'live',
       resolve,
     );
     expect(forwarded?.forwarded).toBe(true);
     // No `…Alt` beside the LID (a history replay): the mapping still names the player.
     const replayed = await toInbound(
       wa({ key: { participant: '123456789012345@lid' }, message: { conversation: 'x' } }),
-      false,
+      'replay',
       resolve,
     );
     expect(replayed).toMatchObject({ sender: '33612345678@s.whatsapp.net', participant: '123456789012345@lid' });
     // A LID nobody can map is its own key — nothing is invented.
     const unknown = await toInbound(
       wa({ key: { participant: '777@lid' }, message: { conversation: 'x' } }),
-      false,
+      'replay',
       resolve,
     );
     expect(unknown).toMatchObject({ sender: '777@lid', participant: '777@lid' });
   });
 
   it('reads captions and wrapped (ephemeral) content', async () => {
-    const image = await toInbound(wa({ message: { imageMessage: { caption: 'https://whippin.ai/s/x' } } }), false, resolve);
+    const image = await toInbound(wa({ message: { imageMessage: { caption: 'https://whippin.ai/s/x' } } }), 'replay', resolve);
     expect(image?.text).toBe('https://whippin.ai/s/x');
-    expect(image?.live).toBe(false);
+    expect(image?.delivery).toBe('replay');
     const ephemeral = await toInbound(
       wa({ message: { ephemeralMessage: { message: { conversation: 'wrapped' } } } }),
-      true,
+      'live',
       resolve,
     );
     expect(ephemeral?.text).toBe('wrapped');
@@ -168,19 +168,19 @@ describe('Baileys stops at the inbound boundary (#236)', () => {
   });
 
   it('ignores direct messages and messages without an id', async () => {
-    expect(await toInbound(wa({ key: { remoteJid: '33612345678@s.whatsapp.net' } }), true, resolve)).toBeNull();
-    expect(await toInbound(wa({ key: { id: undefined } }), true, resolve)).toBeNull();
-    expect(await toInbound(wa({ key: { fromMe: true, participant: undefined }, message: { conversation: 'x' } }), true, resolve)).toMatchObject({ fromMe: true, sender: 'me' });
+    expect(await toInbound(wa({ key: { remoteJid: '33612345678@s.whatsapp.net' } }), 'live', resolve)).toBeNull();
+    expect(await toInbound(wa({ key: { id: undefined } }), 'live', resolve)).toBeNull();
+    expect(await toInbound(wa({ key: { fromMe: true, participant: undefined }, message: { conversation: 'x' } }), 'live', resolve)).toMatchObject({ fromMe: true, sender: 'me' });
   });
 
-  it('treats an OFFLINE delivery as live while the message is recent', () => {
+  it('treats an OFFLINE delivery as live while the message is recent, late after', () => {
     // Baileys marks what WhatsApp queued during a disconnection `append`, not `notify` —
     // and the task restarts on every deploy. A question asked during that minute is still
     // a question; a share from last night is not owed an emoji at breakfast.
     const now = 1_700_000_000;
-    expect(isLive('notify', now - 3 * 3600, now)).toBe(true);
-    expect(isLive('append', now - 60, now)).toBe(true);
-    expect(isLive('append', now - OFFLINE_LIVE_S, now)).toBe(true);
-    expect(isLive('append', now - OFFLINE_LIVE_S - 1, now)).toBe(false);
+    expect(deliveryOf('notify', now - 3 * 3600, now)).toBe('live');
+    expect(deliveryOf('append', now - 60, now)).toBe('live');
+    expect(deliveryOf('append', now - OFFLINE_LIVE_S, now)).toBe('live');
+    expect(deliveryOf('append', now - OFFLINE_LIVE_S - 1, now)).toBe('late');
   });
 });

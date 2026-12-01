@@ -22,9 +22,11 @@ const doubles = vi.hoisted(() => ({
 // PARTIAL: everything else the boundary imports from Baileys stays the library's own.
 vi.mock('baileys', async (importOriginal) => ({
   ...(await importOriginal<typeof import('baileys')>()),
-  fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 0] }),
+  fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 0] }),
   makeWASocket: () => ({
     ev: { on: (name: string, handler: (payload: unknown) => void) => void doubles.handlers.set(name, handler) },
+    ws: { on: () => {} },
+    sendNode: async () => {},
     sendMessage: doubles.sendMessage,
     waUploadToServer: doubles.waUploadToServer,
   }),

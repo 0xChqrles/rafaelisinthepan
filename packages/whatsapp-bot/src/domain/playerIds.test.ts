@@ -57,7 +57,7 @@ const message = (over: Partial<InboundMessage> = {}): InboundMessage => ({
   fromMe: false,
   participant: '33612345678@s.whatsapp.net',
   mentions: [],
-  live: true,
+  delivery: 'live',
   ...over,
 });
 

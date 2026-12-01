@@ -40,7 +40,12 @@ export interface InboundMessage {
   // wrote it, so the words are not the sender's own — a forwarded line of the bot's read as
   // a player saying it.
   forwarded?: true;
-  // Delivered in real time (Baileys `notify`) versus replayed from history / a resync.
-  // Shares are ingested either way (idempotently); reactions and conversation only for live.
-  live: boolean;
+  // How it reached the bot (`whatsapp/inbound.ts` `deliveryOf`): `live` as it was sent (or
+  // from the offline queue within `OFFLINE_LIVE_S`); `late` from the offline queue after
+  // that — the bot was away; `replay` from history sync. Shares are ingested every way
+  // (idempotently); a late message is remembered and answered only when addressed; reactions
+  // and the rest of the conversation are for live ones alone.
+  delivery: Delivery;
 }
+
+export type Delivery = 'live' | 'late' | 'replay';
