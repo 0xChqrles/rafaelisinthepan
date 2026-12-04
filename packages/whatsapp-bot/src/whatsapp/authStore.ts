@@ -12,6 +12,7 @@
 // the state invalidated and stops. Nothing is deleted and nothing is re-minted — re-pairing
 // is an explicit operator act (`pnpm bot:pair`), which clears the flag.
 
+import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   BatchGetItemCommand,
   BatchWriteItemCommand,
@@ -67,13 +68,28 @@ export interface AuthStatus {
   reason?: string;
 }
 
-function serialize(value: unknown): AttributeValue {
-  return { S: JSON.stringify(value, BufferJSON.replacer) };
+// A LARGE VALUE IS STORED GZIPPED, as binary `gz` in place of the JSON `data`. DynamoDB
+// refuses an item over 400 KB, and one Signal value outgrows it on its own: Baileys'
+// group cipher stores a skipped message key on every send it ENCRYPTS
+// (`group_cipher.js` asks for `iteration + 1`), so the bot's own sender key in a busy
+// group gains one key per message up to the library's cap (`MAX_MESSAGE_KEYS` 2000) —
+// ~450 KB of JSON. The write that failed was the one in front of every send to that
+// group, so the bot stayed connected and went silent there. Gzipped, a full record is
+// ~120 KB (it was 409 KB → 110 KB at 1836 keys). Small values stay plain JSON, readable
+// in the console; the two shapes are the encoding, chosen per write.
+export const COMPRESS_FROM_BYTES = 32 * 1024;
+
+function encode(value: unknown): Record<string, AttributeValue> {
+  const json = JSON.stringify(value, BufferJSON.replacer);
+  return Buffer.byteLength(json) < COMPRESS_FROM_BYTES
+    ? { data: { S: json } }
+    : { gz: { B: gzipSync(json) } };
 }
 
-function deserialize<T>(attr: AttributeValue | undefined): T | null {
-  if (!attr?.S) return null;
-  return JSON.parse(attr.S, BufferJSON.reviver) as T;
+function decode<T>(item: Record<string, AttributeValue> | undefined): T | null {
+  const json = item?.gz?.B ? gunzipSync(item.gz.B).toString('utf8') : item?.data?.S;
+  if (!json) return null;
+  return JSON.parse(json, BufferJSON.reviver) as T;
 }
 
 // IS THERE A SESSION TO RESUME? `creds.me` PLUS proof a flow COMPLETED — `registered`
@@ -166,7 +182,7 @@ export async function useDynamoAuthState(client: DynamoDBClient, table: string):
       }),
     )
   ).Item;
-  const creds: AuthenticationCreds = deserialize<AuthenticationCreds>(stored?.data) ?? initAuthCreds();
+  const creds: AuthenticationCreds = decode<AuthenticationCreds>(stored) ?? initAuthCreds();
 
   const state: AuthenticationState = {
     creds,
@@ -186,7 +202,7 @@ export async function useDynamoAuthState(client: DynamoDBClient, table: string):
             );
             for (const item of response.Responses?.[table] ?? []) {
               const id = item.sk?.S?.slice(keySk(type, '').length) ?? '';
-              let value = deserialize<unknown>(item.data);
+              let value = decode<unknown>(item);
               if (type === 'app-state-sync-key' && value) {
                 value = proto.Message.AppStateSyncKeyData.fromObject(value as object);
               }
@@ -204,7 +220,7 @@ export async function useDynamoAuthState(client: DynamoDBClient, table: string):
             const key = { pk: { S: AUTH_PARTITION }, sk: { S: keySk(type, id) } };
             writes.push(
               value
-                ? { PutRequest: { Item: { ...key, data: serialize(value) } } }
+                ? { PutRequest: { Item: { ...key, ...encode(value) } } }
                 : { DeleteRequest: { Key: key } },
             );
           }
@@ -239,13 +255,13 @@ export async function useDynamoAuthState(client: DynamoDBClient, table: string):
   return {
     state,
     saveCreds() {
-      const snapshot = serialize(creds);
+      const snapshot = encode(creds);
       const attempt = queue.then(async () => {
         try {
           await client.send(
             new PutItemCommand({
               TableName: table,
-              Item: { pk: { S: AUTH_PARTITION }, sk: { S: CREDS_SK }, data: snapshot },
+              Item: { pk: { S: AUTH_PARTITION }, sk: { S: CREDS_SK }, ...snapshot },
             }),
           );
           behind = null;
