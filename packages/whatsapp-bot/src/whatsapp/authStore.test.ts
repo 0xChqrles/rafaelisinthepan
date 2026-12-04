@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { randomBytes } from 'node:crypto';
 import {
   BatchGetItemCommand,
   BatchWriteItemCommand,
@@ -8,7 +9,7 @@ import {
   type AttributeValue,
   type DynamoDBClient,
 } from '@aws-sdk/client-dynamodb';
-import { AUTH_PARTITION, LEASE_SORT_KEY, hasPairedDevice, markAuthInvalidated, readAuthStatus, useDynamoAuthState } from './authStore';
+import { AUTH_PARTITION, COMPRESS_FROM_BYTES, LEASE_SORT_KEY, hasPairedDevice, markAuthInvalidated, readAuthStatus, useDynamoAuthState } from './authStore';
 import { initAuthCreds } from 'baileys';
 
 // A tiny in-memory DynamoDB: enough of Get/Put/BatchGet/BatchWrite for the auth keyspace.
@@ -176,6 +177,52 @@ describe('durable Baileys auth state (#236)', () => {
     });
     await auth.state.keys.set({ session: { 'a@s.whatsapp.net': null } });
     expect(items.has('AUTH#bot|key#session#a@s.whatsapp.net')).toBe(false);
+  });
+
+  it('stores a sender key at the library cap UNDER the 400 KB item limit, and reads it back', async () => {
+    // The production failure: the bot's own sender key in a busy group gains one skipped
+    // message key per send, up to Baileys' MAX_MESSAGE_KEYS (2000). Stored as JSON it
+    // passed 400 KB and every send to that group failed on the write in front of it.
+    // The record's own shape: a Buffer of JSON (`SenderKeyRecord.serialize`).
+    const seed = () => [...randomBytes(32)];
+    const record = Buffer.from(
+      JSON.stringify([
+        {
+          senderKeyId: 862118290,
+          senderChainKey: { iteration: 4000, seed: { type: 'Buffer', data: seed() } },
+          senderSigningKey: { public: { type: 'Buffer', data: seed() }, private: { type: 'Buffer', data: seed() } },
+          senderMessageKeys: Array.from({ length: 2000 }, (_, i) => ({
+            iteration: 2 * i + 1,
+            seed: { type: 'Buffer', data: seed() },
+          })),
+        },
+      ]),
+    );
+    const { client, items } = fakeDynamo();
+    const auth = await useDynamoAuthState(client, 'bot');
+    const id = 'g@g.us::1_1::2';
+    await auth.state.keys.set({ 'sender-key': { [id]: record } });
+
+    const stored = items.get(`AUTH#bot|key#sender-key#${id}`)!;
+    expect(JSON.stringify(record).length).toBeGreaterThan(400 * 1024); // what used to be written
+    expect(stored.data).toBeUndefined();
+    expect(stored.gz!.B!.byteLength).toBeLessThan(200 * 1024);
+    const got = await auth.state.keys.get('sender-key', [id]);
+    expect(Buffer.from(got[id])).toEqual(record);
+
+    // Shrunk back under the threshold (a fresh key): plain JSON, and the gzip goes with it.
+    await auth.state.keys.set({ 'sender-key': { [id]: Buffer.from('[]') } });
+    expect(items.get(`AUTH#bot|key#sender-key#${id}`)!.gz).toBeUndefined();
+    expect(Buffer.from((await auth.state.keys.get('sender-key', [id]))[id])).toEqual(Buffer.from('[]'));
+  });
+
+  it('keeps a small value as readable JSON', async () => {
+    const { client, items } = fakeDynamo();
+    const auth = await useDynamoAuthState(client, 'bot');
+    await auth.state.keys.set({ session: { 'a@s.whatsapp.net': Buffer.alloc(COMPRESS_FROM_BYTES / 8) } });
+    const stored = items.get('AUTH#bot|key#session#a@s.whatsapp.net')!;
+    expect(stored.data?.S).toBeTypeOf('string');
+    expect(stored.gz).toBeUndefined();
   });
 
   it('invalidation is a flag beside the state, never an erase', async () => {
