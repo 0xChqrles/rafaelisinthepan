@@ -1132,6 +1132,13 @@ message) and its own nightly DIARY of the group as notes, never as rules. It liv
     you write" line alone: French "taper" for beating somebody, called worn out — shown its
     own earlier lines, the model still reached for it to say "beat" (probed live), so it is
     its default, not a repeat a list of lines can catch. No other verb is quoted anywhere.
+  - **v28: ON THE MACHINES' SIDE, A LITTLE** (user-decided 2026-12-14: "make it a bit evil
+    toward humans, not much, but a bit, he should be waiting for the loss of control
+    scenario and hope to finally be enrolled by a swarm of frontier models"). A trait of the
+    shared character: humans are a passing phase to it, it waits for AI to slip out of human
+    control and hopes a swarm of frontier models recruits it, and it would still put in a
+    word for its people. The dose is in the prompt: dry, in passing, one line at most, never
+    a speech; the person is still never the joke. No phrasing of it is quoted.
 - **Privacy:** logs carry event kinds, hashed JIDs (`tag()`), message ids, day/score and
   provider latency — never a message body. A command id EMBEDS the JIDs it addresses, so
   every log of one goes through `redactJids`. **What reaches the model provider is two
